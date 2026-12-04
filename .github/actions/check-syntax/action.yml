@@ -1,0 +1,25 @@
+name: Check Syntax
+description: >-
+  ESLint against the debt frozen in eslint-suppressions.json (any error outside
+  it fails; warnings do not), then the TypeScript compiler on the whole project.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: 20
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: ESLint
+      shell: bash
+      run: npx eslint "{src,apps,libs,test}/**/*.ts"
+
+    # tsc otherwise runs only inside the image build, and never on scripts/.
+    - name: Typecheck
+      shell: bash
+      run: npm run typecheck

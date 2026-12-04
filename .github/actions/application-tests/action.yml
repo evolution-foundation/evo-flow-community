@@ -1,0 +1,43 @@
+name: Application Tests
+description: >-
+  The whole jest suite (src and the e2e config) with every integration suite on,
+  minus ci/test-exceptions.txt; a skipped test fails. Postgres, Redis and
+  ClickHouse are services of the calling job; Kafka and RabbitMQ start here.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: 20
+        cache: npm
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Start Kafka and RabbitMQ
+      shell: bash
+      run: docker compose -f docker-compose.contract.yml up -d --wait
+
+    # The e2e suites read tables the app creates on boot.
+    - name: Create the ClickHouse schema
+      shell: bash
+      run: npx ts-node --transpile-only -r tsconfig-paths/register scripts/init-clickhouse-schema.ts
+
+    - name: Migrations on a clean database
+      shell: bash
+      run: npm run build && npx typeorm migration:run -d dist/database/ormconfig.js
+
+    - name: Dev scripts
+      shell: bash
+      run: npm run test:kill-backend
+
+    - name: jest
+      shell: bash
+      run: ci/jest
+
+    - name: Stop Kafka and RabbitMQ
+      if: always()
+      shell: bash
+      run: docker compose -f docker-compose.contract.yml down -v
