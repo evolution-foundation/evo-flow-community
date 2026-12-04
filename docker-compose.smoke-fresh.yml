@@ -1,0 +1,99 @@
+# Smoke: the image under test (SMOKE_IMAGE) on clean databases, in the mode the
+# community runs (RUN_MODE=api, QUEUE_MODE=direct). CI sets SMOKE_IMAGE to this
+# commit's image. The image does not migrate on boot and, in production, aborts
+# with pending migrations: the `migrate` service runs them first, as the
+# deployments do.
+
+x-flow-env: &flow-env
+  NODE_ENV: production
+  RUN_MODE: api
+  QUEUE_MODE: direct
+  STORAGE_MODE: clickhouse
+  WRITE_MODE: ch-sync
+  PORT: "3334"
+  BROKER_TYPE: rabbitmq
+  RABBITMQ_URL: amqp://evo:evo@rabbitmq:5672
+  CLICKHOUSE_HOST: clickhouse
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_DATABASE: evo_campaign
+  CLICKHOUSE_USERNAME: default
+  CLICKHOUSE_PASSWORD: evo
+  CLICKHOUSE_TABLE: contact_events
+  POSTGRES_DB_HOST: postgres
+  POSTGRES_DB_PORT: "5432"
+  POSTGRES_DB_USERNAME: evo
+  POSTGRES_DB_PASSWORD: evo
+  POSTGRES_DB_DATABASE: evo_campaign
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  # Throwaway values: nothing in the smoke calls the auth service or the CRM.
+  AUTH_APIKEY_INTEGRATION_LOCAL: 0123456789abcdef0123456789abcdef
+  EVO_AUTH_SERVICE_URL: http://localhost:3001
+  EVO_AUTH_VALIDATE_TOKEN_ENDPOINT: /api/v1/auth/validate
+  EVOAI_CRM_BASE_URL: http://localhost:3000
+  EVOAI_CRM_API_TOKEN: 0123456789abcdef0123456789abcdef
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: evo
+      POSTGRES_PASSWORD: evo
+      POSTGRES_DB: evo_campaign
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evo -d evo_campaign"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: evo
+      CLICKHOUSE_DB: evo_campaign
+    healthcheck:
+      # localhost resolves to IPv6 inside the image; ClickHouse listens on IPv4.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3.12-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: evo
+      RABBITMQ_DEFAULT_PASS: evo
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  migrate:
+    image: ${SMOKE_IMAGE:-evoapicloud/evo-flow-community:latest}
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment: *flow-env
+    entrypoint: ["node_modules/.bin/typeorm", "migration:run", "-d", "dist/database/ormconfig.js"]
+    restart: "no"
+
+  evo-flow:
+    image: ${SMOKE_IMAGE:-evoapicloud/evo-flow-community:latest}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment: *flow-env
+    ports:
+      - "127.0.0.1:13334:3334"
+    # No `command:`: the image starts as published, with its ENTRYPOINT and CMD.
