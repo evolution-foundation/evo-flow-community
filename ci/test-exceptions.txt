@@ -1,0 +1,13 @@
+# Tests outside the gate. One line each: target | class | owner | reason
+# The target is a file or a test: file › full name (describe blocks and test, as jest prints it).
+#   known-failure      fails today; the target does not run until the line is deleted
+#   not-runnable-here  needs something CI cannot provide; the target does not run
+#   non-blocking       runs, but its skipped tests do not fail the job
+# Reviewed at every release cut. ci/jest rejects a line without owner or reason,
+# naming a file that no longer exists, or a test that is no longer in the run.
+test/events.e2e-spec.ts › Events validation (e2e) POST /api/v1/events/track accepts canonical event with success envelope (AC5) | known-failure | Danilo | gets 400: the test sends contact.created without properties.id and properties.source, which the event schema requires since 2026-05-26; the 400 body also hides the missing field
+test/app.e2e-spec.ts | known-failure | Danilo | does not load: test/jest-e2e.json does not transform nanoid (ESM); it is the Nest scaffold test, still expecting "Hello World!" from GET /
+test/tenant-isolation.e2e-spec.ts | not-runnable-here | Danilo | needs the RLS migration of the enterprise overlay, which this repository does not have (TENANT_ISOLATION_E2E stays off)
+src/modules/temporal/workflows/journey-execution.coverage.spec.ts › Journey executor palette parity (EVO-1634) executor has a case for palette node %s | not-runnable-here | Danilo | reads the journey node manifest from the frontend repository checked out next to this one; CI has only this repository
+src/shared/broker/broker.contract.spec.ts › Broker contract suite kafka adapter reconnects and resumes delivery after a broker restart | non-blocking | Danilo | only with BROKER_CONTRACT_RESTART=1: the scenario restarts the broker container mid-run, which would break the other broker suites running alongside
+src/shared/broker/broker.contract.spec.ts › Broker contract suite rabbitmq adapter reconnects and resumes delivery after a broker restart | non-blocking | Danilo | only with BROKER_CONTRACT_RESTART=1: the scenario restarts the broker container mid-run, which would break the other broker suites running alongside

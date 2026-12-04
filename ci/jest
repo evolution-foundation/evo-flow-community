@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Runs the whole suite (jest and the e2e config) except the targets written in
+// ci/test-exceptions.txt and fails on a skipped test outside a `non-blocking`
+// line. A new test runs by default; deleting a line puts that target back in
+// the run.
+'use strict';
+
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+process.chdir(root);
+
+const list = 'ci/test-exceptions.txt';
+const outDir = process.env.JEST_JSON_DIR || 'tmp/jest';
+const configs = [
+  { name: 'jest', args: [] },
+  { name: 'jest-e2e', args: ['--config', './test/jest-e2e.json'] },
+];
+const SEP = ' › ';
+
+const errors = [];
+const error = (msg, line) =>
+  errors.push(line ? `::error file=${list},line=${line}::${msg}` : `::error::${msg}`);
+
+// Parse the exception list.
+const excludedFiles = [];
+const excludedTests = [];
+const nonBlockingFiles = [];
+const nonBlockingTests = [];
+fs.readFileSync(list, 'utf8')
+  .split('\n')
+  .forEach((raw, i) => {
+    const n = i + 1;
+    if (!raw.trim() || raw.trim().startsWith('#')) return;
+    const fields = raw.split('|').map((s) => s.trim());
+    const [target, cls, owner, reason] = fields;
+    if (fields.length !== 4 || !target || !owner || !reason) {
+      return error("expected 'target | class | owner | reason'", n);
+    }
+    const [file, ...name] = target.split(SEP);
+    const test = name.join(SEP);
+    if (!fs.existsSync(file)) return error(`${file} does not exist; delete the line`, n);
+    const entry = { file, test, line: n };
+    if (cls === 'known-failure' || cls === 'not-runnable-here') {
+      (test ? excludedTests : excludedFiles).push(entry);
+    } else if (cls === 'non-blocking') {
+      (test ? nonBlockingTests : nonBlockingFiles).push(entry);
+    } else {
+      error(`unknown class '${cls}'`, n);
+    }
+  });
+if (errors.length) {
+  errors.forEach((e) => console.log(e));
+  process.exit(1);
+}
+
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ignore = ['/node_modules/', ...excludedFiles.map((e) => `/${escape(e.file)}$`)];
+const exclusionArgs = ['--testPathIgnorePatterns', ...ignore];
+if (excludedTests.length) {
+  // jest matches the pattern against "<describe> <test>"; the excluded tests
+  // are reported as skipped and matched to their line below.
+  const names = excludedTests.map((e) => escape(e.test)).join('|');
+  exclusionArgs.push('--testNamePattern', `^(?!(?:${names})$)`);
+}
+
+console.log(
+  `Running the whole suite; ${excludedFiles.length} files and ${excludedTests.length} tests excluded by ${list}.`,
+);
+
+fs.mkdirSync(outDir, { recursive: true });
+const results = [];
+for (const config of configs) {
+  const report = path.join(outDir, `${config.name}.json`);
+  fs.rmSync(report, { force: true });
+  // The exit code is not trusted on its own: the report decides.
+  const run = spawnSync(
+    'npx',
+    ['jest', '--ci', '--maxWorkers=2', ...config.args, ...exclusionArgs, '--json', '--outputFile', report],
+    { stdio: 'inherit' },
+  );
+  if (!fs.existsSync(report)) {
+    error(`${config.name}: jest wrote no report (exit ${run.status})`);
+    continue;
+  }
+  for (const suite of JSON.parse(fs.readFileSync(report, 'utf8')).testResults) {
+    const file = path.relative(root, suite.name);
+    if (suite.status === 'failed' && !suite.assertionResults.some((t) => t.status === 'failed')) {
+      error(`${file} did not run: ${(suite.message || '').split('\n').find((l) => l.trim()) || 'suite failed'}`);
+    }
+    for (const t of suite.assertionResults) results.push({ file, test: t.fullName, status: t.status });
+  }
+}
+
+const matches = (entry, r) => entry.file === r.file && entry.test === r.test;
+for (const entry of [...excludedTests, ...nonBlockingTests]) {
+  if (!results.some((r) => matches(entry, r))) {
+    error(`${entry.file}${SEP}${entry.test} matches no test; delete the line`, entry.line);
+  }
+}
+
+let passed = 0;
+for (const r of results) {
+  if (r.status === 'passed') passed++;
+  else if (r.status === 'failed') error(`failed: ${r.file}${SEP}${r.test}`);
+  else if (
+    !excludedTests.some((e) => matches(e, r)) &&
+    !nonBlockingTests.some((e) => matches(e, r)) &&
+    !nonBlockingFiles.some((e) => e.file === r.file)
+  ) {
+    error(`skipped without an exception (a skipped test did not run): ${r.file}${SEP}${r.test}`);
+  }
+}
+
+console.log(`Passed: ${passed}. Outside the gate (${list}): ${excludedFiles.length + excludedTests.length + nonBlockingFiles.length + nonBlockingTests.length} lines.`);
+errors.forEach((e) => console.log(e));
+process.exit(errors.length ? 1 : 0);

@@ -99,20 +99,11 @@ needs no brokers:
 
 ## CI merge gate
 
-`.github/workflows/broker-contract.yml` runs on every PR/push touching
-`src/shared/broker/**`:
-
-- **`contract`** — boots both brokers and runs the 6 deterministic scenarios.
-  This is the merge gate; mark it required in branch protection for
-  `main`/`develop`.
-- **`contract-reconnect`** — runs the broker-restart scenario with
-  `continue-on-error: true` (non-blocking), so a flaky restart never wedges an
-  otherwise-green PR.
-
-> Branch-protection note: GitHub reports a path-filtered workflow as *pending*
-> (not *success*) on PRs that don't touch the filtered paths. If you make
-> `contract` a required check org-wide, pair it with a `paths-filter` step or a
-> always-runs shim so unrelated PRs aren't blocked.
+Application Tests (`ci/README.md`) boots both brokers and runs the 6
+deterministic scenarios on every pull request, with the rest of the suite.
+The broker-restart scenario does not run in CI: it restarts the broker
+containers, which would break the other broker suites running alongside. Run it
+locally with step 3 above.
 
 ## Deploy: provisioning topics (EVO-1200)
 
