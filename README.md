@@ -235,8 +235,8 @@ pgrep -af '[n]ode .*dist/(src/)?main(\.js)?( |$)'
 ```
 
 The ERE is regression-guarded by `npm run test:kill-backend`
-(`scripts/kill-backend-pattern.test.sh`, also run in CI via
-`.github/workflows/dev-scripts-smoke.yml`) — it asserts the pattern matches the real
+(`scripts/kill-backend-pattern.test.sh`, also run in CI by Application Tests,
+see `ci/README.md`) — it asserts the pattern matches the real
 prod/Docker/dev-watch signatures and never matches its own command line.
 
 > **Caveat.** `kill-backend` targets detached `node` processes; a foreground
